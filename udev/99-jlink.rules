@@ -1,0 +1,3 @@
+# Allow members of the "plugdev" group to talk to SEGGER J-Link probes
+# without root. Replace plugdev with your own group if you prefer.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1366", MODE="0666", GROUP="plugdev"
