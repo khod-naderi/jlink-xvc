@@ -1,0 +1,7 @@
+jlink_xvc
+build/
+*.o
+*.bit
+*.ltx
+*.jou
+*.log
