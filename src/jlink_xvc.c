@@ -70,15 +70,6 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-/*
- * Older libjaylink releases do not export JAYLINK_DEV_EXT_CAPS_SIZE. Fall
- * back to the documented 256 bytes so the file still builds. If your headers
- * define it, the #ifndef leaves theirs alone.
- */
-#ifndef JAYLINK_DEV_EXT_CAPS_SIZE
-#define JAYLINK_DEV_EXT_CAPS_SIZE 256
-#endif
-
 /* Vector length advertised to Vivado in the getinfo reply. */
 #define XVC_MAX_VECTOR   2048u
 
@@ -162,8 +153,8 @@ static int jlink_open(struct jaylink_context **out_ctx,
     struct jaylink_context *ctx = NULL;
     struct jaylink_device **devs = NULL;
     struct jaylink_device_handle *devh = NULL;
+    enum jaylink_target_interface prev_iface;
     size_t ndevs = 0;
-    uint8_t caps[JAYLINK_DEV_EXT_CAPS_SIZE];
     int rc;
 
     rc = jaylink_init(&ctx);
@@ -195,27 +186,20 @@ static int jlink_open(struct jaylink_context **out_ctx,
     }
 
     /*
-     * Capability handling. A J-Link must be told to use JTAG rather than SWD,
-     * but only firmware that advertises SELECT_TIF supports the call.
+     * Force the probe into JTAG mode.
+     *
+     * Done unconditionally rather than gated on the SELECT_TIF capability
+     * bit: that bit lives in different capability sets across libjaylink
+     * versions and firmware revisions, whereas the call itself simply fails on
+     * probes that do not implement it. Probes that do not implement TIF
+     * selection are JTAG-only anyway, so a failure here is not fatal.
      */
-    memset(caps, 0, sizeof caps);
-    if (jaylink_get_caps(devh, caps) != JAYLINK_OK) {
-        fprintf(stderr, "jlink_xvc: warning: could not read capabilities\n");
-    } else if (jaylink_has_cap(caps, JAYLINK_DEV_CAP_GET_EXT_CAPS)) {
-        if (jaylink_get_ext_caps(devh, caps) != JAYLINK_OK)
-            fprintf(stderr, "jlink_xvc: warning: no extended capabilities\n");
-    }
-
-    if (jaylink_has_cap(caps, JAYLINK_DEV_CAP_SELECT_TIF)) {
-        uint8_t prev = 0;
-        rc = jaylink_select_interface(devh, JAYLINK_TIF_JTAG, &prev);
-        if (rc != JAYLINK_OK) {
-            fprintf(stderr, "jlink_xvc: cannot select JTAG: %s\n", jl_strerr(rc));
-            goto fail;
-        }
-    } else if (verbose) {
-        fprintf(stderr, "jlink_xvc: probe has no TIF selection, "
-                        "assuming it is already in JTAG mode\n");
+    prev_iface = JAYLINK_TIF_JTAG;
+    rc = jaylink_select_interface(devh, JAYLINK_TIF_JTAG, &prev_iface);
+    if (rc != JAYLINK_OK && verbose) {
+        fprintf(stderr, "jlink_xvc: select_interface(JTAG) returned %s; "
+                        "assuming the probe is already in JTAG mode\n",
+                jl_strerr(rc));
     }
 
     /*
@@ -225,12 +209,12 @@ static int jlink_open(struct jaylink_context **out_ctx,
      * carry on rather than dividing by zero later.
      */
     rc = jaylink_set_speed(devh, initial_khz);
-    if (rc <= 0) {
-        if (verbose)
-            fprintf(stderr, "jlink_xvc: set_speed(%u kHz): %s "
-                            "(continuing)\n", initial_khz, jl_strerr(rc));
+    if (rc < 0) {
+        fprintf(stderr, "jlink_xvc: warning: set_speed(%u kHz) failed: %s\n",
+                initial_khz, jl_strerr(rc));
     } else if (verbose) {
-        fprintf(stderr, "jlink_xvc: JTAG clock %d kHz\n", rc);
+        fprintf(stderr, "jlink_xvc: JTAG clock %u kHz\n",
+                rc > 0 ? (unsigned)rc : initial_khz);
     }
 
     jaylink_free_devices(devs, true);
