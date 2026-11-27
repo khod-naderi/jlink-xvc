@@ -22,3 +22,4 @@ install: $(TARGET)
 
 clean:
 	rm -f $(TARGET)
+	rm -f build.log
